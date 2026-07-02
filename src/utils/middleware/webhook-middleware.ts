@@ -1,7 +1,8 @@
 import { createMiddleware } from '@tanstack/react-start'
 import type { WebhookJobData } from '~/utils/webhooks/queue'
 import logger from '~/utils/logger'
-import { shopifyApp } from '~/utils/shopify/app'
+import { getShopify } from '~/utils/shopify/app'
+import { getAppIdFromPathname } from '~/utils/shopify/app-id'
 import {
   getWebhookDelayHours,
   isWebhookProcessed,
@@ -10,6 +11,7 @@ import {
 import { webhookQueue } from '~/utils/webhooks/queue'
 
 export interface WebhookContext {
+  appId: string
   eventId: string
   webhookId: string
   topic: string
@@ -31,25 +33,34 @@ export interface WebhookContext {
 /**
  * Webhook middleware that validates and provides context for webhook handlers.
  *
- * Following Shopify best practices:
+ * The `appId` is parsed from the route pathname (/api/webhooks/<appId>/<topic>)
+ * so the HMAC signature is verified with the correct app's secret. Following
+ * Shopify best practices:
  * - Uses X-Shopify-Event-Id for duplicate detection
  * - Provides delay information for late webhooks
  * - Offers queueForProcessing() for background execution
- *
- * The endpoint is responsible for:
- * - Calling queueForProcessing() if needed
- * - Returning the response (should be 200 for valid webhooks)
  */
 export const webhookMiddleware = createMiddleware({ type: 'request' }).server(
-  async ({ request, next }) => {
+  async ({ request, pathname, next }) => {
     const eventId = request.headers.get('x-shopify-event-id')
     const triggeredAt = request.headers.get('x-shopify-triggered-at')
     const receivedAt = new Date().toISOString()
+    const appId = getAppIdFromPathname(pathname, 'webhooks')
 
     try {
+      if (!appId) {
+        logger.warn('[webhook] Missing appId in webhook path', {
+          type: 'webhook',
+          pathname,
+        })
+
+        throw new Response('Not found', { status: 404 })
+      }
+
+      const shopify = await getShopify(appId)
       const rawBody = await request.text()
 
-      const validation = await shopifyApp.webhooks.validate({
+      const validation = await shopify.webhooks.validate({
         rawBody,
         rawRequest: {
           method: request.method,
@@ -61,6 +72,7 @@ export const webhookMiddleware = createMiddleware({ type: 'request' }).server(
       if (!validation.valid) {
         logger.warn('[webhook] Invalid webhook signature', {
           type: 'webhook',
+          appId,
           reason: validation.reason,
           domain: request.headers.get('x-shopify-shop-domain'),
         })
@@ -83,6 +95,7 @@ export const webhookMiddleware = createMiddleware({ type: 'request' }).server(
       const body = rawBody ? JSON.parse(rawBody) : undefined
 
       const context: WebhookContext = {
+        appId,
         eventId: idempotencyKey,
         webhookId,
         topic,
@@ -98,6 +111,7 @@ export const webhookMiddleware = createMiddleware({ type: 'request' }).server(
           if (isDuplicate) {
             logger.info('[webhook] Skipping queue - duplicate', {
               type: 'webhook',
+              appId,
               eventId: idempotencyKey,
               topic,
               domain,
@@ -108,6 +122,7 @@ export const webhookMiddleware = createMiddleware({ type: 'request' }).server(
           await markWebhookProcessed(idempotencyKey)
 
           const jobData: WebhookJobData = {
+            appId,
             eventId: idempotencyKey,
             webhookId,
             topic,
@@ -125,6 +140,7 @@ export const webhookMiddleware = createMiddleware({ type: 'request' }).server(
 
           logger.info('[webhook] Queued for processing', {
             type: 'webhook',
+            appId,
             eventId: idempotencyKey,
             topic,
             domain,
@@ -140,6 +156,7 @@ export const webhookMiddleware = createMiddleware({ type: 'request' }).server(
 
       logger.error('[webhook] Middleware error', {
         type: 'webhook',
+        appId,
         eventId,
         domain: request.headers.get('x-shopify-shop-domain'),
         error: error instanceof Error ? error.message : 'Unknown error',

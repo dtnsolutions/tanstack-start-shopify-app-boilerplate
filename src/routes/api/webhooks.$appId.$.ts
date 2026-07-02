@@ -2,10 +2,14 @@ import { createFileRoute } from '@tanstack/react-router'
 import { webhookMiddleware } from '~/utils/middleware/webhook-middleware'
 
 /**
- * APP_UNINSTALLED webhook endpoint
- * Cleans up sessions when app is uninstalled
+ * Per-app webhook endpoint: /api/webhooks/<appId>/<topic>
+ *
+ * The middleware parses <appId> from the path and verifies the HMAC with that
+ * app's secret. The actual topic is read from the Shopify headers, so a single
+ * splat route handles every subscription (app/uninstalled, GDPR compliance,
+ * and any custom topic). Register each app's webhooks against this path.
  */
-export const Route = createFileRoute('/api/webhooks/app/uninstalled')({
+export const Route = createFileRoute('/api/webhooks/$appId/$')({
   server: {
     middleware: [webhookMiddleware],
     handlers: {

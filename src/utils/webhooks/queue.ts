@@ -1,5 +1,5 @@
 import { Queue, Worker } from 'bullmq'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import type { Job } from 'bullmq'
 import { db } from '~/db'
 import { sessionsTable, shopsTable } from '~/db/schema'
@@ -7,6 +7,7 @@ import { redis } from '~/utils/redis'
 import logger from '~/utils/logger'
 
 export interface WebhookJobData {
+  appId: string
   eventId: string
   webhookId: string
   topic: string
@@ -41,29 +42,51 @@ export const webhookQueue = new Queue<WebhookJobData>('webhooks', {
  * Webhook subscriptions are defined in app.toml
  */
 async function processWebhook(job: Job<WebhookJobData>) {
-  const { topic, domain } = job.data
+  const { appId, topic, domain } = job.data
 
   switch (topic) {
     case 'APP_UNINSTALLED':
-      await db.delete(sessionsTable).where(eq(sessionsTable.shop, domain))
+      await db
+        .delete(sessionsTable)
+        .where(
+          and(eq(sessionsTable.appId, appId), eq(sessionsTable.shop, domain))
+        )
 
       logger.info('[webhook] App uninstalled, sessions deleted', {
         type: 'webhook',
+        appId,
         domain,
       })
 
       break
 
-    case 'SHOP_REDACT':
-      await db.delete(sessionsTable).where(eq(sessionsTable.shop, domain))
-      await db.delete(shopsTable).where(eq(shopsTable.domain, domain))
+    case 'SHOP_REDACT': {
+      await db
+        .delete(sessionsTable)
+        .where(
+          and(eq(sessionsTable.appId, appId), eq(sessionsTable.shop, domain))
+        )
 
-      logger.info('[webhook] Shop redacted, all data deleted', {
+      // Only remove the shared shop record once no other app references it.
+      const [remaining] = await db
+        .select({ shop: sessionsTable.shop })
+        .from(sessionsTable)
+        .where(eq(sessionsTable.shop, domain))
+        .limit(1)
+
+      if (!remaining) {
+        await db.delete(shopsTable).where(eq(shopsTable.domain, domain))
+      }
+
+      logger.info('[webhook] Shop redacted, data deleted', {
         type: 'webhook',
+        appId,
         domain,
+        shopRecordRemoved: !remaining,
       })
 
       break
+    }
 
     case 'CUSTOMERS_DATA_REQUEST':
       // add your logic for customer data request
@@ -98,10 +121,11 @@ export function createWebhookWorker() {
   const worker = new Worker<WebhookJobData>(
     'webhooks',
     async job => {
-      const { topic, domain, eventId } = job.data
+      const { appId, topic, domain, eventId } = job.data
 
       logger.info('[webhook-worker] Processing', {
         type: 'webhook',
+        appId,
         topic,
         domain,
         eventId,
@@ -112,6 +136,7 @@ export function createWebhookWorker() {
 
       logger.info('[webhook-worker] Completed', {
         type: 'webhook',
+        appId,
         topic,
         domain,
         eventId,

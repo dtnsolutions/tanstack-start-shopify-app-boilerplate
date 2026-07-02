@@ -1,17 +1,19 @@
 import { AuthScopes, RequestedTokenType, Session } from '@shopify/shopify-api'
 import { redirect } from '@tanstack/react-router'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import type { SelectSession, SelectShop } from '~/db/schema'
+import type { ShopifyInstance } from '~/utils/shopify/app'
 import { db } from '~/db'
 import { sessionsTable, shopsTable } from '~/db/schema'
 import logger from '~/utils/logger'
-import { apiVersion, shopifyApp } from '~/utils/shopify/app'
+import { apiVersion, getShopify } from '~/utils/shopify/app'
 import { SHOP_QUERY } from '~/graphql/admin/queries'
 
 /**
- * In-memory lock map to prevent concurrent session updates for the same shop.
- * When multiple parallel requests arrive for the same shop, only the first one
- * performs the token exchange / migration / refresh while others wait.
+ * In-memory lock map to prevent concurrent session updates for the same
+ * (app, shop). When multiple parallel requests arrive for the same shop under
+ * the same app, only the first one performs the token exchange / migration /
+ * refresh while others wait.
  */
 const sessionLocks = new Map<string, Promise<unknown>>()
 
@@ -26,26 +28,30 @@ type GetOfflineSessionOptions = {
   sessionToken?: string
 }
 
+function lockKey(appId: string, shopDomain: string): string {
+  return `${appId}:${shopDomain}`
+}
+
 /**
- * Execute a function with a per-shop lock to prevent race conditions while
- * updating sessions. If a lock exists for the shop, wait for it to complete.
+ * Execute a function with a per-(app, shop) lock to prevent race conditions
+ * while updating sessions. If a lock exists, wait for it to complete.
  */
 async function withSessionLock<T>(
-  shopDomain: string,
+  key: string,
   fn: () => Promise<T>
 ): Promise<T> {
-  const existingLock = sessionLocks.get(shopDomain) as Promise<T> | undefined
+  const existingLock = sessionLocks.get(key) as Promise<T> | undefined
 
   if (existingLock) {
     logger.debug('[auth] Waiting for existing session update to complete', {
       type: 'auth',
-      shop: shopDomain,
+      key,
     })
 
     try {
       return await existingLock
     } catch {
-      const newLock = sessionLocks.get(shopDomain) as Promise<T> | undefined
+      const newLock = sessionLocks.get(key) as Promise<T> | undefined
 
       if (newLock && newLock !== existingLock) {
         return await newLock
@@ -55,7 +61,7 @@ async function withSessionLock<T>(
 
   // Create a new lock promise
   const lockPromise = fn()
-  sessionLocks.set(shopDomain, lockPromise)
+  sessionLocks.set(key, lockPromise)
 
   try {
     const result = await lockPromise
@@ -63,8 +69,8 @@ async function withSessionLock<T>(
     return result
   } finally {
     // Only delete if it's still our lock (another request might have set a new one)
-    if (sessionLocks.get(shopDomain) === lockPromise) {
-      sessionLocks.delete(shopDomain)
+    if (sessionLocks.get(key) === lockPromise) {
+      sessionLocks.delete(key)
     }
   }
 }
@@ -142,9 +148,11 @@ export function isDocumentRequest(request: Request): boolean {
 }
 
 /**
- * Redirect to session token bounce page for document requests
+ * Redirect to session token bounce page for document requests. The `appId` is
+ * carried through so the bounce page can load App Bridge with the correct
+ * shopify-api-key for this app.
  */
-export function redirectToBouncePage(request: Request): never {
+export function redirectToBouncePage(request: Request, appId: string): never {
   const url = new URL(request.url)
   const searchParams = new URLSearchParams(url.search)
 
@@ -156,6 +164,7 @@ export function redirectToBouncePage(request: Request): never {
     : url.pathname
 
   searchParams.set('shopify-reload', reloadPath)
+  searchParams.set('appId', appId)
 
   throw redirect({
     to: '/session-token-bounce',
@@ -168,12 +177,13 @@ export function redirectToBouncePage(request: Request): never {
  */
 export function respondToInvalidSessionToken(
   request: Request,
+  appId: string,
   options: { retryRequest?: boolean } = {}
 ): never {
   const { retryRequest = true } = options
 
   if (isDocumentRequest(request)) {
-    redirectToBouncePage(request)
+    redirectToBouncePage(request, appId)
   }
 
   throw new Response(undefined, {
@@ -185,7 +195,10 @@ export function respondToInvalidSessionToken(
   })
 }
 
-export function createAdminApiGraphqlClient(session: Session | SelectSession) {
+export function createAdminApiGraphqlClient(
+  session: Session | SelectSession,
+  shopify: ShopifyInstance
+) {
   const shopifySession =
     session instanceof Session
       ? session
@@ -202,13 +215,14 @@ export function createAdminApiGraphqlClient(session: Session | SelectSession) {
           onlineAccessInfo: session.onlineAccessInfo ?? undefined,
         })
 
-  return new shopifyApp.clients.Graphql({
+  return new shopify.clients.Graphql({
     session: shopifySession,
     apiVersion,
   })
 }
 
 async function loadSessionWithShop(
+  appId: string,
   shopDomain: string
 ): Promise<SessionWithShop | null> {
   const [result] = await db
@@ -218,7 +232,9 @@ async function loadSessionWithShop(
     })
     .from(sessionsTable)
     .innerJoin(shopsTable, eq(sessionsTable.shop, shopsTable.domain))
-    .where(eq(sessionsTable.shop, shopDomain))
+    .where(
+      and(eq(sessionsTable.appId, appId), eq(sessionsTable.shop, shopDomain))
+    )
 
   if (!result) {
     return null
@@ -239,13 +255,15 @@ function isDateExpired(
 }
 
 export async function getOfflineSessionWithShop(
+  appId: string,
   shopDomain: string,
   options: GetOfflineSessionOptions = {}
 ): Promise<SessionWithShop | null> {
   const { sessionToken } = options
-  const result = await loadSessionWithShop(shopDomain)
+  const shopify = await getShopify(appId)
+  const result = await loadSessionWithShop(appId, shopDomain)
 
-  if (result && isSessionStructurallyValid(result.session)) {
+  if (result && isSessionStructurallyValid(result.session, shopify)) {
     const needsMigration =
       !result.session.isOnline &&
       Boolean(result.session.accessToken) &&
@@ -264,10 +282,10 @@ export async function getOfflineSessionWithShop(
     return null
   }
 
-  return withSessionLock(shopDomain, async () => {
-    const latest = await loadSessionWithShop(shopDomain)
+  return withSessionLock(lockKey(appId, shopDomain), async () => {
+    const latest = await loadSessionWithShop(appId, shopDomain)
 
-    if (latest && isSessionStructurallyValid(latest.session)) {
+    if (latest && isSessionStructurallyValid(latest.session, shopify)) {
       const needsMigration =
         !latest.session.isOnline &&
         Boolean(latest.session.accessToken) &&
@@ -285,15 +303,16 @@ export async function getOfflineSessionWithShop(
 
       if (needsMigration && latest.session.accessToken) {
         try {
-          const { session } = await shopifyApp.auth.migrateToExpiringToken({
+          const { session } = await shopify.auth.migrateToExpiringToken({
             shop: shopDomain,
             nonExpiringOfflineAccessToken: latest.session.accessToken,
           })
 
-          const migrated = await upsertSessionAndShop(session)
+          const migrated = await upsertSessionAndShop(appId, session, shopify)
 
           logger.info('[auth] Migrated offline session to expiring token', {
             type: 'auth',
+            appId,
             shopDomain,
             sessionId: migrated.session.id,
           })
@@ -302,6 +321,7 @@ export async function getOfflineSessionWithShop(
         } catch (error) {
           logger.error('[auth] Failed to migrate offline session', {
             type: 'auth',
+            appId,
             shopDomain,
             error: error instanceof Error ? error.message : 'Unknown error',
           })
@@ -312,6 +332,7 @@ export async function getOfflineSessionWithShop(
         if (!latest.session.refreshToken) {
           logger.warn('[auth] Offline session expired without refresh token', {
             type: 'auth',
+            appId,
             shopDomain,
           })
         } else if (
@@ -322,19 +343,21 @@ export async function getOfflineSessionWithShop(
         ) {
           logger.warn('[auth] Offline session refresh token expired', {
             type: 'auth',
+            appId,
             shopDomain,
           })
         } else {
           try {
-            const { session } = await shopifyApp.auth.refreshToken({
+            const { session } = await shopify.auth.refreshToken({
               shop: shopDomain,
               refreshToken: latest.session.refreshToken,
             })
 
-            const refreshed = await upsertSessionAndShop(session)
+            const refreshed = await upsertSessionAndShop(appId, session, shopify)
 
             logger.info('[auth] Refreshed expiring offline token', {
               type: 'auth',
+              appId,
               shopDomain,
               sessionId: refreshed.session.id,
             })
@@ -343,6 +366,7 @@ export async function getOfflineSessionWithShop(
           } catch (error) {
             logger.error('[auth] Failed to refresh expiring offline token', {
               type: 'auth',
+              appId,
               shopDomain,
               error: error instanceof Error ? error.message : 'Unknown error',
             })
@@ -355,7 +379,7 @@ export async function getOfflineSessionWithShop(
       return null
     }
 
-    const tokenExchange = await shopifyApp.auth.tokenExchange({
+    const tokenExchange = await shopify.auth.tokenExchange({
       shop: shopDomain,
       sessionToken,
       requestedTokenType: RequestedTokenType.OfflineAccessToken,
@@ -363,11 +387,14 @@ export async function getOfflineSessionWithShop(
     })
 
     const created = await upsertSessionAndShop(
-      new Session(tokenExchange.session)
+      appId,
+      new Session(tokenExchange.session),
+      shopify
     )
 
     logger.info('[auth] New session created via token exchange', {
       type: 'auth',
+      appId,
       shop: shopDomain,
       sessionId: created.session.id,
     })
@@ -376,13 +403,17 @@ export async function getOfflineSessionWithShop(
   })
 }
 
-function isSessionStructurallyValid(session: SelectSession): boolean {
-  const requiredScopes = shopifyApp.config.scopes
+function isSessionStructurallyValid(
+  session: SelectSession,
+  shopify: ShopifyInstance
+): boolean {
+  const requiredScopes = shopify.config.scopes
   const sessionScopes = new AuthScopes(session.scope ?? undefined)
 
   if (!sessionScopes.has(requiredScopes)) {
     logger.warn('[auth] Session missing required scopes, re-authenticating', {
       type: 'auth',
+      appId: session.appId,
       shopDomain: session.shop,
       sessionScopes: sessionScopes.toArray(),
       requiredScopes: requiredScopes?.toArray() ?? [],
@@ -397,6 +428,7 @@ function isSessionStructurallyValid(session: SelectSession): boolean {
     if (isExpired) {
       logger.warn('[auth] Online session expired, re-authenticating', {
         type: 'auth',
+        appId: session.appId,
         shopDomain: session.shop,
       })
 
@@ -407,6 +439,7 @@ function isSessionStructurallyValid(session: SelectSession): boolean {
   if (!session.accessToken) {
     logger.warn('[auth] Session missing access token, re-authenticating', {
       type: 'auth',
+      appId: session.appId,
       shopDomain: session.shop,
     })
 
@@ -416,7 +449,11 @@ function isSessionStructurallyValid(session: SelectSession): boolean {
   return true
 }
 
-async function upsertSessionAndShop(session: Session): Promise<{
+async function upsertSessionAndShop(
+  appId: string,
+  session: Session,
+  shopify: ShopifyInstance
+): Promise<{
   session: SelectSession
   shop: SelectShop
 }> {
@@ -424,6 +461,7 @@ async function upsertSessionAndShop(session: Session): Promise<{
     .insert(sessionsTable)
     .values({
       id: session.id,
+      appId,
       shop: session.shop,
       state: session.state,
       isOnline: session.isOnline,
@@ -434,7 +472,7 @@ async function upsertSessionAndShop(session: Session): Promise<{
       refreshTokenExpires: session.refreshTokenExpires,
     })
     .onConflictDoUpdate({
-      target: sessionsTable.shop,
+      target: [sessionsTable.appId, sessionsTable.shop],
       set: {
         id: session.id,
         state: session.state,
@@ -448,12 +486,14 @@ async function upsertSessionAndShop(session: Session): Promise<{
     })
     .returning()
 
-  const shopData =
-    await createAdminApiGraphqlClient(session).request(SHOP_QUERY)
+  const shopData = await createAdminApiGraphqlClient(session, shopify).request(
+    SHOP_QUERY
+  )
 
   if (shopData.errors || !shopData.data?.shop) {
     logger.error('[auth] Failed to fetch shop data from Shopify', {
       type: 'auth',
+      appId,
       errors: shopData.errors,
     })
 

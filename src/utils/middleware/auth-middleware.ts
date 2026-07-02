@@ -8,10 +8,19 @@ import {
   getShopFromRequest,
   respondToInvalidSessionToken,
 } from '~/utils/shopify/auth'
-import { shopifyApp } from '~/utils/shopify/app'
+import { getShopify } from '~/utils/shopify/app'
 
-export const authMiddleware = createMiddleware({ type: 'function' }).server(
-  async ({ next }) => {
+/**
+ * Authenticates an embedded request for a specific app.
+ *
+ * `appId` is supplied by the calling server function (derived from the
+ * `/app/$appId` route params) and selects which app's credentials to use for
+ * decoding the session token and exchanging it for an offline access token.
+ */
+export const authMiddleware = createMiddleware({ type: 'function' })
+  .inputValidator((data: { appId: string }) => data)
+  .server(async ({ next, data }) => {
+    const { appId } = data
     const request = getRequest()
     const shop = getShopFromRequest(request)
 
@@ -21,43 +30,48 @@ export const authMiddleware = createMiddleware({ type: 'function' }).server(
       if (!encodedSessionToken) {
         logger.debug('[auth] No session token found', {
           type: 'auth',
+          appId,
           shop,
         })
 
-        respondToInvalidSessionToken(request)
+        respondToInvalidSessionToken(request, appId)
       }
+
+      const shopify = await getShopify(appId)
 
       let decodedSessionToken
 
       try {
         decodedSessionToken =
-          await shopifyApp.session.decodeSessionToken(encodedSessionToken)
+          await shopify.session.decodeSessionToken(encodedSessionToken)
       } catch (error) {
         logger.debug('[auth] Failed to decode session token', {
           type: 'auth',
+          appId,
           shop,
           error: error instanceof Error ? error.message : 'Unknown error',
         })
-        respondToInvalidSessionToken(request)
+        respondToInvalidSessionToken(request, appId)
       }
 
       const dest = new URL(decodedSessionToken.dest)
       const shopDomain = dest.hostname
-      const result = await getOfflineSessionWithShop(shopDomain, {
+      const result = await getOfflineSessionWithShop(appId, shopDomain, {
         sessionToken: encodedSessionToken,
       })
 
       if (!result) {
-        respondToInvalidSessionToken(request)
+        respondToInvalidSessionToken(request, appId)
       }
 
       const { session, shop: shopData } = result
 
       return next({
         context: {
+          appId,
           session,
           shop: shopData,
-          admin: createAdminApiGraphqlClient(session),
+          admin: createAdminApiGraphqlClient(session, shopify),
         },
       })
     } catch (error) {
@@ -73,11 +87,11 @@ export const authMiddleware = createMiddleware({ type: 'function' }).server(
 
       logger.error('[auth] Middleware error', {
         type: 'auth',
+        appId,
         shop,
         error: error instanceof Error ? error.message : 'Unknown error',
       })
 
       throw error
     }
-  }
-)
+  })

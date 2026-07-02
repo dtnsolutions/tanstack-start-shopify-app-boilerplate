@@ -11,9 +11,10 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as SessionTokenBounceRouteImport } from './routes/session-token-bounce'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as ApiProxyEndpointRouteImport } from './routes/api/proxy-endpoint'
-import { Route as ApiWebhooksAppUninstalledRouteImport } from './routes/api/webhooks/app/uninstalled'
-import { Route as ApiWebhooksAppComplianceRouteImport } from './routes/api/webhooks/app/compliance'
+import { Route as AppAppIdRouteImport } from './routes/app.$appId'
+import { Route as ApiHealthRouteImport } from './routes/api/health'
+import { Route as ApiWebhooksAppIdSplatRouteImport } from './routes/api/webhooks.$appId.$'
+import { Route as ApiProxyAppIdSplatRouteImport } from './routes/api/proxy.$appId.$'
 
 const SessionTokenBounceRoute = SessionTokenBounceRouteImport.update({
   id: '/session-token-bounce',
@@ -25,76 +26,86 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiProxyEndpointRoute = ApiProxyEndpointRouteImport.update({
-  id: '/api/proxy-endpoint',
-  path: '/api/proxy-endpoint',
+const AppAppIdRoute = AppAppIdRouteImport.update({
+  id: '/app/$appId',
+  path: '/app/$appId',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiWebhooksAppUninstalledRoute =
-  ApiWebhooksAppUninstalledRouteImport.update({
-    id: '/api/webhooks/app/uninstalled',
-    path: '/api/webhooks/app/uninstalled',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const ApiWebhooksAppComplianceRoute =
-  ApiWebhooksAppComplianceRouteImport.update({
-    id: '/api/webhooks/app/compliance',
-    path: '/api/webhooks/app/compliance',
-    getParentRoute: () => rootRouteImport,
-  } as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWebhooksAppIdSplatRoute = ApiWebhooksAppIdSplatRouteImport.update({
+  id: '/api/webhooks/$appId/$',
+  path: '/api/webhooks/$appId/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiProxyAppIdSplatRoute = ApiProxyAppIdSplatRouteImport.update({
+  id: '/api/proxy/$appId/$',
+  path: '/api/proxy/$appId/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/session-token-bounce': typeof SessionTokenBounceRoute
-  '/api/proxy-endpoint': typeof ApiProxyEndpointRoute
-  '/api/webhooks/app/compliance': typeof ApiWebhooksAppComplianceRoute
-  '/api/webhooks/app/uninstalled': typeof ApiWebhooksAppUninstalledRoute
+  '/api/health': typeof ApiHealthRoute
+  '/app/$appId': typeof AppAppIdRoute
+  '/api/proxy/$appId/$': typeof ApiProxyAppIdSplatRoute
+  '/api/webhooks/$appId/$': typeof ApiWebhooksAppIdSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/session-token-bounce': typeof SessionTokenBounceRoute
-  '/api/proxy-endpoint': typeof ApiProxyEndpointRoute
-  '/api/webhooks/app/compliance': typeof ApiWebhooksAppComplianceRoute
-  '/api/webhooks/app/uninstalled': typeof ApiWebhooksAppUninstalledRoute
+  '/api/health': typeof ApiHealthRoute
+  '/app/$appId': typeof AppAppIdRoute
+  '/api/proxy/$appId/$': typeof ApiProxyAppIdSplatRoute
+  '/api/webhooks/$appId/$': typeof ApiWebhooksAppIdSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/session-token-bounce': typeof SessionTokenBounceRoute
-  '/api/proxy-endpoint': typeof ApiProxyEndpointRoute
-  '/api/webhooks/app/compliance': typeof ApiWebhooksAppComplianceRoute
-  '/api/webhooks/app/uninstalled': typeof ApiWebhooksAppUninstalledRoute
+  '/api/health': typeof ApiHealthRoute
+  '/app/$appId': typeof AppAppIdRoute
+  '/api/proxy/$appId/$': typeof ApiProxyAppIdSplatRoute
+  '/api/webhooks/$appId/$': typeof ApiWebhooksAppIdSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/session-token-bounce'
-    | '/api/proxy-endpoint'
-    | '/api/webhooks/app/compliance'
-    | '/api/webhooks/app/uninstalled'
+    | '/api/health'
+    | '/app/$appId'
+    | '/api/proxy/$appId/$'
+    | '/api/webhooks/$appId/$'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/session-token-bounce'
-    | '/api/proxy-endpoint'
-    | '/api/webhooks/app/compliance'
-    | '/api/webhooks/app/uninstalled'
+    | '/api/health'
+    | '/app/$appId'
+    | '/api/proxy/$appId/$'
+    | '/api/webhooks/$appId/$'
   id:
     | '__root__'
     | '/'
     | '/session-token-bounce'
-    | '/api/proxy-endpoint'
-    | '/api/webhooks/app/compliance'
-    | '/api/webhooks/app/uninstalled'
+    | '/api/health'
+    | '/app/$appId'
+    | '/api/proxy/$appId/$'
+    | '/api/webhooks/$appId/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   SessionTokenBounceRoute: typeof SessionTokenBounceRoute
-  ApiProxyEndpointRoute: typeof ApiProxyEndpointRoute
-  ApiWebhooksAppComplianceRoute: typeof ApiWebhooksAppComplianceRoute
-  ApiWebhooksAppUninstalledRoute: typeof ApiWebhooksAppUninstalledRoute
+  ApiHealthRoute: typeof ApiHealthRoute
+  AppAppIdRoute: typeof AppAppIdRoute
+  ApiProxyAppIdSplatRoute: typeof ApiProxyAppIdSplatRoute
+  ApiWebhooksAppIdSplatRoute: typeof ApiWebhooksAppIdSplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -113,25 +124,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/proxy-endpoint': {
-      id: '/api/proxy-endpoint'
-      path: '/api/proxy-endpoint'
-      fullPath: '/api/proxy-endpoint'
-      preLoaderRoute: typeof ApiProxyEndpointRouteImport
+    '/app/$appId': {
+      id: '/app/$appId'
+      path: '/app/$appId'
+      fullPath: '/app/$appId'
+      preLoaderRoute: typeof AppAppIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/webhooks/app/uninstalled': {
-      id: '/api/webhooks/app/uninstalled'
-      path: '/api/webhooks/app/uninstalled'
-      fullPath: '/api/webhooks/app/uninstalled'
-      preLoaderRoute: typeof ApiWebhooksAppUninstalledRouteImport
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/webhooks/app/compliance': {
-      id: '/api/webhooks/app/compliance'
-      path: '/api/webhooks/app/compliance'
-      fullPath: '/api/webhooks/app/compliance'
-      preLoaderRoute: typeof ApiWebhooksAppComplianceRouteImport
+    '/api/webhooks/$appId/$': {
+      id: '/api/webhooks/$appId/$'
+      path: '/api/webhooks/$appId/$'
+      fullPath: '/api/webhooks/$appId/$'
+      preLoaderRoute: typeof ApiWebhooksAppIdSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/proxy/$appId/$': {
+      id: '/api/proxy/$appId/$'
+      path: '/api/proxy/$appId/$'
+      fullPath: '/api/proxy/$appId/$'
+      preLoaderRoute: typeof ApiProxyAppIdSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -140,9 +158,10 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SessionTokenBounceRoute: SessionTokenBounceRoute,
-  ApiProxyEndpointRoute: ApiProxyEndpointRoute,
-  ApiWebhooksAppComplianceRoute: ApiWebhooksAppComplianceRoute,
-  ApiWebhooksAppUninstalledRoute: ApiWebhooksAppUninstalledRoute,
+  ApiHealthRoute: ApiHealthRoute,
+  AppAppIdRoute: AppAppIdRoute,
+  ApiProxyAppIdSplatRoute: ApiProxyAppIdSplatRoute,
+  ApiWebhooksAppIdSplatRoute: ApiWebhooksAppIdSplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

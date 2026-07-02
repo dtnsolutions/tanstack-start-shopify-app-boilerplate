@@ -34,10 +34,8 @@ export const Route = createRootRouteWithContext()({
         name: 'shopify-debug',
         content: 'web-vitals',
       },
-      {
-        name: 'shopify-api-key',
-        content: process.env.SHOPIFY_API_KEY!,
-      },
+      // Note: `shopify-api-key` is injected per-app in the /app/$appId route
+      // head (and the bounce page) — it is not a single global value anymore.
     ],
     scripts: [
       {

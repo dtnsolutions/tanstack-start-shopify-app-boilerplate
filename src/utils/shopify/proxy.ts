@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm'
+import type { ShopifyInstance } from '~/utils/shopify/app'
 import { db } from '~/db'
 import { shopsTable } from '~/db/schema'
 import logger from '~/utils/logger'
@@ -6,7 +7,6 @@ import {
   createAdminApiGraphqlClient,
   getOfflineSessionWithShop,
 } from '~/utils/shopify/auth'
-import { shopifyApp } from '~/utils/shopify/app'
 
 function searchParamsToQuery(
   searchParams: URLSearchParams
@@ -31,13 +31,14 @@ function searchParamsToQuery(
 }
 
 export async function verifyShopifyProxyRequest(
-  request: Request
+  request: Request,
+  shopify: ShopifyInstance
 ): Promise<boolean> {
   try {
     const url = new URL(request.url)
     const query = searchParamsToQuery(url.searchParams)
 
-    return await shopifyApp.utils.validateHmac(query, { signator: 'appProxy' })
+    return await shopify.utils.validateHmac(query, { signator: 'appProxy' })
   } catch (error) {
     logger.warn('[proxy] HMAC validation failed', {
       type: 'proxy',
@@ -48,8 +49,8 @@ export async function verifyShopifyProxyRequest(
   }
 }
 
-export async function fetchShopAndSession(shopDomain: string) {
-  const validSession = await getOfflineSessionWithShop(shopDomain)
+export async function fetchShopAndSession(appId: string, shopDomain: string) {
+  const validSession = await getOfflineSessionWithShop(appId, shopDomain)
 
   if (validSession) {
     return validSession
@@ -71,7 +72,8 @@ export function createProxyContext(
   session: NonNullable<
     Awaited<ReturnType<typeof fetchShopAndSession>>['session']
   >,
-  shop: NonNullable<Awaited<ReturnType<typeof fetchShopAndSession>>['shop']>
+  shop: NonNullable<Awaited<ReturnType<typeof fetchShopAndSession>>['shop']>,
+  shopify: ShopifyInstance
 ) {
   if (!session.accessToken) {
     throw new Error('Session missing access token')
@@ -80,7 +82,7 @@ export function createProxyContext(
   return {
     session,
     shop,
-    admin: createAdminApiGraphqlClient(session),
+    admin: createAdminApiGraphqlClient(session, shopify),
   }
 }
 

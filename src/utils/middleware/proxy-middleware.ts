@@ -1,5 +1,7 @@
 import { createMiddleware } from '@tanstack/react-start'
 import logger from '~/utils/logger'
+import { getShopify } from '~/utils/shopify/app'
+import { getAppIdFromPathname } from '~/utils/shopify/app-id'
 import {
   createProxyContext,
   fetchShopAndSession,
@@ -7,13 +9,26 @@ import {
 } from '~/utils/shopify/proxy'
 
 export const proxyMiddleware = createMiddleware({ type: 'request' }).server(
-  async ({ request, next }) => {
+  async ({ request, pathname, next }) => {
     const url = new URL(request.url)
     const shopDomain = url.searchParams.get('shop')
+    const appId = getAppIdFromPathname(pathname, 'proxy')
 
-    if (!(await verifyShopifyProxyRequest(request))) {
+    if (!appId) {
+      logger.warn('[proxy] Missing appId in proxy path', {
+        type: 'proxy',
+        pathname,
+      })
+
+      throw Response.json({ error: 'Not found' }, { status: 404 })
+    }
+
+    const shopify = await getShopify(appId)
+
+    if (!(await verifyShopifyProxyRequest(request, shopify))) {
       logger.warn('[proxy] Invalid proxy signature', {
         type: 'proxy',
+        appId,
         shopDomain,
         path: url.pathname,
       })
@@ -29,7 +44,7 @@ export const proxyMiddleware = createMiddleware({ type: 'request' }).server(
     }
 
     try {
-      const { shop, session } = await fetchShopAndSession(shopDomain)
+      const { shop, session } = await fetchShopAndSession(appId, shopDomain)
 
       if (!shop) {
         throw Response.json(
@@ -45,7 +60,7 @@ export const proxyMiddleware = createMiddleware({ type: 'request' }).server(
         )
       }
 
-      const context = createProxyContext(session, shop)
+      const context = createProxyContext(session, shop, shopify)
 
       return next({ context })
     } catch (error) {
@@ -55,6 +70,7 @@ export const proxyMiddleware = createMiddleware({ type: 'request' }).server(
 
       logger.error('[proxy] Middleware error', {
         type: 'proxy',
+        appId,
         shopDomain,
         error: error instanceof Error ? error.message : 'Unknown error',
       })

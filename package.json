@@ -12,6 +12,7 @@
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:migrate": "drizzle-kit migrate",
+    "app:add": "tsx scripts/add-app.ts",
     "graphql:watch": "graphql-codegen --watch",
     "graphql:generate": "graphql-codegen",
     "graphql:generate:admin": "graphql-codegen --project=default",
@@ -24,11 +25,9 @@
     "typecheck": "tsc --noEmit",
     "format": "prettier --write ."
   },
-  "workspaces": {
-    "packages": [
-      "extensions/*"
-    ]
-  },
+  "workspaces": [
+    "extensions/*"
+  ],
   "dependencies": {
     "@shopify/app-bridge-react": "^4.2.10",
     "@shopify/shopify-api": "^13.0.0",

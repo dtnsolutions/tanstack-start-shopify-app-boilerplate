@@ -1,26 +1,29 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { getApiKey } from '~/utils/shopify/app'
 
 /**
  * Session Token Bounce Page
  *
- * This page serves as a fallback mechanism to obtain session tokens when they're
- * unavailable in request headers or URL parameters. It loads the App Bridge script
- * which automatically:
+ * Fallback mechanism to obtain session tokens when they're unavailable in
+ * request headers or URL parameters. It loads App Bridge which:
  * 1. Detects the `shopify-reload` query parameter
  * 2. Obtains a fresh session token
  * 3. Redirects back to the original URL with the new token
  *
+ * Multi-app: the `appId` query param selects which app's public API key to
+ * embed so App Bridge initializes for the correct app.
+ *
  * @see https://shopify.dev/docs/apps/build/authentication-authorization/set-embedded-app-authorization
  */
 
-function getBouncePageHtml(): string {
+function getBouncePageHtml(apiKey: string): string {
   return `
     <!DOCTYPE html>
     <html>
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="shopify-api-key" content="${process.env.SHOPIFY_API_KEY}" />
+        <meta name="shopify-api-key" content="${apiKey}" />
         <script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
         <style>
           * {
@@ -81,8 +84,16 @@ function getBouncePageHtml(): string {
 export const Route = createFileRoute('/session-token-bounce')({
   server: {
     handlers: {
-      GET: () => {
-        const html = getBouncePageHtml()
+      GET: async ({ request }) => {
+        const url = new URL(request.url)
+        const appId = url.searchParams.get('appId')
+
+        if (!appId) {
+          return new Response('Missing appId', { status: 400 })
+        }
+
+        const apiKey = await getApiKey(appId)
+        const html = getBouncePageHtml(apiKey)
 
         return new Response(html, {
           status: 200,

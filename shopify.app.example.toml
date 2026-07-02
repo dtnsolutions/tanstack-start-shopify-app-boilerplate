@@ -6,16 +6,21 @@ name = "your-app-name"
 application_url = "https://example.com"
 embedded = true
 
+# Multi-app note: webhook URIs are per-app and carry the app slug, e.g.
+#   /api/webhooks/<slug>/app/uninstalled
+# Replace <slug> below with this app's appId (the same slug used with
+# `pnpm app:add`). The topic is read from Shopify headers, so any path suffix
+# after the slug is accepted by the /api/webhooks/$appId/$ splat route.
 [webhooks]
 api_version = "2026-01"
 
   [[webhooks.subscriptions]]
   compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
-  uri = "/api/webhooks/app/compliance"
+  uri = "/api/webhooks/<slug>/app/compliance"
 
   [[webhooks.subscriptions]]
   topics = [ "app/uninstalled" ]
-  uri = "/api/webhooks/app/uninstalled"
+  uri = "/api/webhooks/<slug>/app/uninstalled"
 
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes

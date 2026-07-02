@@ -6,6 +6,7 @@ import { sessionsTable, shopsTable } from '~/db/schema'
 import { redis } from '~/utils/redis'
 import logger from '~/utils/logger'
 import { createAdminApiGraphqlClient } from '~/utils/shopify/auth'
+import { getShopify } from '~/utils/shopify/app'
 import { SHOP_QUERY } from '~/graphql/admin/queries'
 import { createWebhookWorker } from '~/utils/webhooks/queue'
 
@@ -82,7 +83,8 @@ async function reconcileShopData(job: Job<ReconciliationJobData>) {
     return
   }
 
-  const client = createAdminApiGraphqlClient(session)
+  const shopify = await getShopify(session.appId)
+  const client = createAdminApiGraphqlClient(session, shopify)
   const shopData = await client.request(SHOP_QUERY)
 
   if (shopData.errors || !shopData.data?.shop) {
